@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/services.dart';
-import 'package:quran_controller/quran_controller.dart';
-import '/models/models.dart';
-import '/services/services.dart';
+
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
+import 'package:flutter/services.dart' show rootBundle;
+
+import '../models/models.dart';
+import 'font_loader_service.dart';
 
 /// [basmalaVerse] is [Verse] global variable that is have constant value for holding Basmala value to use it whenever.
 Verse basmalaVerse = Verse(
@@ -14,140 +17,162 @@ Verse basmalaVerse = Verse(
       '\u003D',
       '\u003C',
     ],
-    font: QuranController.instance.basmalaAndSurahsNameFontsFamily);
+    font: FontLoaderService.basmalaAndSurahsNameFontsFamily);
 
 /// [VersesService] is the most important part in the package.
 /// it have many methods and properties
 class VersesService {
-  /// [allVerses] is static List of [Verse] that will filled with verses when calling initializing method from [QuranController].
-  static List<Verse> allVerses = [];
+  static const String _assets = 'packages/quran_controller/assets';
 
-  /// [surahsDetails] is static List of [Surah] that contains the data from json file in the assets.
-  static List<Surah> surahsDetails = [];
+  static Future<void>? _initFuture;
+  static List<Verse> _allVerses = const [];
+  static List<Surah> _surahsDetails = const [];
+  static List<Juz> _juzsDetails = const [];
+  static Map<String, Verse> _byKey = const {};
+  static Map<int, List<Verse>> _bySurah = const {};
+  static Map<int, List<Verse>> _byPage = const {};
+  static Map<int, List<Verse>> _byJuz = const {};
 
-  /// [juzsDetails] is static List of [Juz] that contains the data from json file in the assets.
-  static List<Juz> juzsDetails = [];
+  /// The 6,236 verses in Mushaf order, or an empty list before [loadVerses]
+  /// completes. The Basmala headers are not verses and are not in it.
+  static List<Verse> get allVerses => _allVerses;
 
-  /// [_gettingAllVersesFilteredByPageNumbers] this Future of [VersesByPage] method it's load all verses for specific [pageNumber].
-  /// it is custom method that only used in [loadVerses] which is called in [initializing] method from [QuranController] class.
-  static Future<VersesByPage> _gettingAllVersesFilteredByPageNumbers(
-      int pageNumber) async {
-    try {
-      List<Verse> verses = [];
+  /// The details of the 114 surahs, without their verses.
+  static List<Surah> get surahsDetails => _surahsDetails;
 
-      String data = await rootBundle.loadString(
-          'packages/quran_controller/assets/verses/$pageNumber.json');
-      final body = json.decode(data);
-      for (var item in body) {
-        verses.add(Verse.fromJson(item));
-        if (verses.last.verseNumber == 1 && verses.last.surahNumber != 1) {
-          Verse verseWithBasmala = verses.last.copyWithBasmala(basmalaVerse);
-          verses.insert(verses.length - 1, verseWithBasmala);
-        }
-      }
-      FontLoaderService fontLoaderService =
-          FontLoaderService(pageNumber: pageNumber);
-      await fontLoaderService.loadFonts();
-      return VersesByPage(verses: verses, font: fontLoaderService.fontFamily);
-    } catch (e) {
-      rethrow;
-    }
+  /// The details of the 30 juzs, without their verses.
+  static List<Juz> get juzsDetails => _juzsDetails;
+
+  /// Whether a Basmala header belongs above the first verse of [surahNumber].
+  ///
+  /// False for Al-Fatihah (its first verse is the Basmala) and for At-Tawbah
+  /// (which has none).
+  static bool hasBasmalaHeader(int surahNumber) =>
+      surahNumber != 1 && surahNumber != 9;
+
+  /// Loads the verses and the surah and juz details, once.
+  ///
+  /// Concurrent and repeated calls share the same load; a failed load is
+  /// forgotten, so calling again retries it. No page font is loaded.
+  static Future<void> loadVerses() =>
+      _initFuture ??= _load().catchError((Object error, StackTrace stack) {
+        _initFuture = null;
+        Error.throwWithStackTrace(error, stack);
+      });
+
+  static Future<void> _load() async {
+    final sources = await Future.wait([
+      rootBundle.loadString('$_assets/verses/all_verses.json', cache: false),
+      rootBundle.loadString('$_assets/surah/surahs.json', cache: false),
+      rootBundle.loadString('$_assets/surah/juzs.json', cache: false),
+    ]);
+    final verses = await compute(_parseVerses, sources[0]);
+    final surahs = [
+      for (final item in json.decode(sources[1]) as List) Surah.fromJson(item)
+    ];
+    final juzs = [
+      for (final item in json.decode(sources[2]) as List) Juz.fromJson(item)
+    ];
+
+    _byKey = Map.unmodifiable({for (final v in verses) v.verseKey!: v});
+    _bySurah = _groupBy(verses, (v) => v.surahNumber);
+    _byPage = _groupBy(verses, (v) => v.pageNumber!);
+    _byJuz = _groupBy(verses, (v) => v.juzNumber!);
+    _surahsDetails = List.unmodifiable(surahs);
+    _juzsDetails = List.unmodifiable(juzs);
+    _allVerses = List.unmodifiable(verses);
   }
 
-  /// [gettingVersesByPageNumber] is a List of [Verse] method it's getting all verses from [allVerses] by specific [pageNumber].
-  static List<Verse> gettingVersesByPageNumber(int pageNumber) {
-    try {
-      List<Verse> verses = [];
-      verses.addAll(
-          allVerses.where((element) => element.pageNumber == pageNumber));
+  static List<Verse> _parseVerses(String source) => [
+        for (final item in json.decode(source) as List)
+          _withPageFont(Verse.fromJson(item)),
+      ];
 
-      return verses;
-    } catch (e) {
-      rethrow;
+  static Verse _withPageFont(Verse verse) =>
+      verse..font = FontLoaderService.pageFontFamily(verse.pageNumber!);
+
+  static Map<int, List<Verse>> _groupBy(
+      List<Verse> verses, int Function(Verse) keyOf) {
+    final groups = <int, List<Verse>>{};
+    for (final verse in verses) {
+      (groups[keyOf(verse)] ??= []).add(verse);
     }
+    return Map.unmodifiable({
+      for (final entry in groups.entries)
+        entry.key: List<Verse>.unmodifiable(entry.value),
+    });
   }
 
-  /// [gettingVerseByVerseKey] is a [Verse] method it's getting specific verse from [allVerses] by verse key.
-  static Verse gettingVerseByVerseKey(String key) {
-    try {
-      return allVerses.firstWhere((element) => element.verseKey == key);
-    } catch (e) {
-      rethrow;
-    }
+  /// Returns [verses] as is, or with a [basmalaVerse] row (verse number 0)
+  /// before each surah start that has a Basmala header.
+  static List<Verse> _present(List<Verse>? verses, bool includeBasmala) {
+    if (verses == null) return const [];
+    if (!includeBasmala) return verses;
+    return List.unmodifiable([
+      for (final verse in verses) ...[
+        if (verse.verseNumber == 1 && hasBasmalaHeader(verse.surahNumber))
+          verse.copyWithBasmala(basmalaVerse),
+        verse,
+      ],
+    ]);
   }
 
-  /// [_getSurahsDetails] is a Future List of [Surah] method it's getting all details from json file and set them in [surahsDetails].
-  /// it is custom method that only used in [loadVerses] which is called in [initializing] method from [QuranController] class.
-  static Future<List<Surah>> _getSurahsDetails() async {
-    try {
-      List<Surah> surahs = [];
-      String data = await rootBundle
-          .loadString('packages/quran_controller/assets/surah/surahs.json');
-      final body = json.decode(data);
-      for (var item in body) {
-        surahs.add(Surah.fromJson(item));
-      }
-      return surahs;
-    } catch (e) {
-      rethrow;
-    }
+  /// The verses of [pageNumber], optionally with Basmala rows.
+  static List<Verse> gettingVersesByPageNumber(int pageNumber,
+          {bool includeBasmala = false}) =>
+      _present(_byPage[pageNumber], includeBasmala);
+
+  /// The verse with this [key], for example `2:255`. Throws a [StateError] if
+  /// there is none.
+  static Verse gettingVerseByVerseKey(String key) =>
+      gettingVerseByVerseKeyOrNull(key) ??
+      (throw StateError('No verse with key "$key"'));
+
+  /// The verse with this [key], or null if there is none or the verses are not
+  /// loaded yet.
+  static Verse? gettingVerseByVerseKeyOrNull(String key) => _byKey[key];
+
+  /// A copy of the details of [surahNumber] that also holds its verses,
+  /// optionally with a Basmala row.
+  static Surah gettingVersesBySurahNumber(int surahNumber,
+      {bool includeBasmala = false}) {
+    final details = _surahsDetails[surahNumber - 1];
+    return Surah(
+      surahNumber: details.surahNumber,
+      surahName: details.surahName,
+      startPage: details.startPage,
+      endPage: details.endPage,
+      versesCount: details.versesCount,
+      revelationPlace: details.revelationPlace,
+      verses: _present(_bySurah[surahNumber], includeBasmala),
+    );
   }
 
-  /// [_getJuzsDetails] is a Future List of [Juz] method it's getting all details from json file and set them in [juzsDetails].
-  /// it is custom method that only used in [loadVerses] which is called in [initializing] method from [QuranController] class.
-  static Future<List<Juz>> _getJuzsDetails() async {
-    try {
-      List<Juz> juzs = [];
-
-      String data = await rootBundle
-          .loadString('packages/quran_controller/assets/surah/juzs.json');
-      final body = json.decode(data);
-      for (var item in body) {
-        juzs.add(Juz.fromJson(item));
-      }
-      return juzs;
-    } catch (e) {
-      rethrow;
-    }
+  /// A copy of the details of [juzNumber] that also holds its verses,
+  /// optionally with Basmala rows.
+  static Juz gettingVersesByJuzNumber(int juzNumber,
+      {bool includeBasmala = false}) {
+    final details = _juzsDetails[juzNumber - 1];
+    return Juz(
+      juzNumber: details.juzNumber,
+      startKey: details.startKey,
+      endKey: details.endKey,
+      startPage: details.startPage,
+      endPage: details.endPage,
+      verses: _present(_byJuz[juzNumber], includeBasmala),
+    );
   }
 
-  /// [gettingVersesBySurahNumber] is a [Surah] method it's getting all verses from [allVerses] by specific [surahNumber].
-  static Surah gettingVersesBySurahNumber(int surahNumber) {
-    try {
-      Surah selectedSurah = surahsDetails[surahNumber - 1];
-      selectedSurah.verses = [];
-      selectedSurah.verses?.addAll(allVerses.where((element) =>
-          element.surahNumber == selectedSurah.surahNumber &&
-          element.verseNumber != 0));
-      return selectedSurah;
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// [gettingVersesByJuzNumber] is a [Juz] method it's getting all verses from [allVerses] by specific [juzNumber].
-  static Juz gettingVersesByJuzNumber(int juzNumber) {
-    try {
-      Juz selectedJuz = juzsDetails[juzNumber - 1];
-      selectedJuz.verses = [];
-      selectedJuz.verses?.addAll(allVerses
-          .where((element) => element.juzNumber == selectedJuz.juzNumber));
-      return selectedJuz;
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// [loadVerses] is a void Future method that called in [initializing] method in [QuranController] class.
-  /// it is responsible on loading all verses of Quran and set them in [allVerses] variable.
-  /// furthermore, it loads the details for [surahsDetails] and [juzsDetails].
-  static Future<void> loadVerses() async {
-    surahsDetails = await _getSurahsDetails();
-    juzsDetails = await _getJuzsDetails();
-
-    for (int i = 1; i <= 604; i++) {
-      allVerses
-          .addAll((await _gettingAllVersesFilteredByPageNumbers(i)).verses);
-    }
+  /// Forgets everything that was loaded.
+  @visibleForTesting
+  static void resetForTesting() {
+    _initFuture = null;
+    _allVerses = const [];
+    _surahsDetails = const [];
+    _juzsDetails = const [];
+    _byKey = const {};
+    _bySurah = const {};
+    _byPage = const {};
+    _byJuz = const {};
   }
 }

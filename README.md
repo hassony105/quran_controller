@@ -39,7 +39,7 @@ Add the package to your dependencies:
 
 ```yaml
 dependencies:
-  quran_controller: ^1.6.8
+  quran_controller: ^2.0.0
 ```
 
 <p align="center">OR</p>
@@ -55,7 +55,13 @@ Finally, run `dart pub get` to download the package.
 Projects using this library should use the stable channel of Flutter
 
 ## Get Started
-You must to initialize QuranController by calling `await QuranController.instance.initializing();` because it takes a few seconds to load all verses.
+You must initialize QuranController by calling `await QuranController.instance.initializing();`. It loads all verses but none of the 604 page fonts (about 91 MB). Load a page's font right before displaying its verses:
+
+```dart
+final fontFamily = await FontLoaderService.ensurePageFontLoaded(verse.pageNumber!);
+```
+
+Display `basmalaText` above a surah only when `hasBasmalaHeader(surahNumber)` is true: Al-Fatihah (1) already starts with it, and At-Tawbah (9) has none.
 
 ## Methods And Properties
 
@@ -66,7 +72,10 @@ You must to initialize QuranController by calling `await QuranController.instanc
 | `gettingVersesBySurahNumber(int surahNumber)` | `Surah`               | Returns Surah by given number                     |
 | `gettingVersesByJuzNumber(int juzNumber)`     | `Juz`                 | Returns Juz by given number                       |
 | `gettingVerseByVerseKey(String key)`          | `Verse`               | Returns Verse by given key                        |
-| `search(String text)`                         | `Future<List<Verse>>` | Returns list of Verses filtered by given text     |
+| `gettingVerseByVerseKeyOrNull(String key)`    | `Verse?`              | Returns Verse by given key, or null               |
+| `hasBasmalaHeader(int surahNumber)`           | `bool`                | Whether a Basmala header belongs above the surah  |
+| `searchInstant(String text)`                  | `List<Verse>`         | Returns list of Verses filtered by given text     |
+| `search(String text)`                         | `Future<List<Verse>>` | Asynchronous form of `searchInstant`              |
 | `getSurahName(int surahNumber)`               | `String`              | Returns String from the charcode of surah name    |
 | `instance`                                    | `QuranController`     | An Instance of QuranController                    |
 | `allVerses`                                   | `List<Verse>`         | A list of Verses that loaded after initializing   |
