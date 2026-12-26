@@ -20,6 +20,15 @@ class Surah {
   /// [versesCount] the variable that holding the number of verses that the exact surah contains.
   int? versesCount;
 
+  /// [revelationPlace] is where the surah was revealed: `makkah` or `madinah`.
+  String? revelationPlace;
+
+  /// Whether the surah was revealed in Makkah.
+  bool get isMakki => revelationPlace == 'makkah';
+
+  /// Whether the surah was revealed in Madinah.
+  bool get isMadani => revelationPlace == 'madinah';
+
   /// the main constructor of [Surah] class.
   Surah({
     this.surahNumber,
@@ -28,6 +37,7 @@ class Surah {
     this.endPage,
     this.verses,
     this.versesCount,
+    this.revelationPlace,
   });
 
   /// [Surah.fromJson] is a named constructor that convert a [Map] into [Surah] class object.
@@ -37,6 +47,7 @@ class Surah {
     startPage = data['startPage'];
     endPage = data['endPage'];
     versesCount = data['versesCount'];
+    revelationPlace = data['revelationPlace'];
     verses = data['verses'] != null
         ? [for (var item in data['verses']) Verse.fromJson(item)]
         : [];
@@ -51,6 +62,7 @@ class Surah {
     data['startPage'] = startPage;
     data['endPage'] = endPage;
     data['versesCount'] = versesCount;
+    data['revelationPlace'] = revelationPlace;
     data['verses'] = verses?.map((e) => e.toJson()).toList();
 
     return data;

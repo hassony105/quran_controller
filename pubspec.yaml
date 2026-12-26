@@ -1,6 +1,6 @@
 name: quran_controller
 description: Quran Controller that offering a Quran Verses With Quran font which is Called Uthmani script
-version: 1.6.9
+version: 2.0.0
 homepage: https://github.com/hassony105/quran_controller
 
 environment:
@@ -19,7 +19,9 @@ dev_dependencies:
 
 flutter:
 
+  # all_verses.json is generated from assets/verses/1.json..604.json by
+  # tools/build_quran_galaxy_data.py; the page files are not bundled.
   assets:
     - assets/fonts/
     - assets/surah/
-    - assets/verses/
+    - assets/verses/all_verses.json

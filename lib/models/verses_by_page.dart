@@ -1,51 +1,43 @@
-import '/quran_controller.dart';
-import '/services/services.dart';
-import '/models/models.dart';
+import '../services/services.dart';
+import 'models.dart';
 
 /// [VersesByPage] which is the model class that responsible on all details of Quran Surahs of exact page.
 class VersesByPage {
-  /// [_verses] a private variable that holding the verses of exact page number without it's fonts.
-  List<Verse>? _verses;
+  List<Verse> _verses;
 
   /// [font] is the variable that holding the value of font family of all page's verses.
   String? font;
 
-  /// [verses] the getter that holding the verses of exact page number.
-  List<Verse> get verses {
-    List<Verse> verses = [];
+  /// The verses of the page, each with the font family that renders it.
+  ///
+  /// These are copies: the verses given to this object are never changed.
+  List<Verse> get verses => [
+        for (final verse in _verses)
+          verse.copyWith(
+            font: verse.verseNumber == 0
+                ? FontLoaderService.basmalaAndSurahsNameFontsFamily
+                : font,
+          ),
+      ];
 
-    for (var item in (_verses ?? <Verse>[])) {
-      verses.add(item..font = font);
-      if (verses.last.fullVerse == basmalaVerse.fullVerse) {
-        verses.last.font =
-            QuranController.instance.basmalaAndSurahsNameFontsFamily;
-      }
-    }
-
-    return verses;
-  }
-
-  /// [verses] the setter that settings the verses of exact page number into [_verses] variable.
+  /// [verses] the setter that settings the verses of exact page number.
   set verses(List<Verse> value) {
     _verses = value;
   }
 
   /// the main constructor of [VersesByPage] class.
-  VersesByPage({List<Verse>? verses, this.font}) : _verses = verses;
+  VersesByPage({List<Verse>? verses, this.font}) : _verses = verses ?? [];
 
   /// [VersesByPage.fromJson] is a named constructor that convert a [Map] into [VersesByPage] class object.
-  VersesByPage.fromJson(Map<String, dynamic> data) {
-    _verses = data['verses'];
-    font = data['font'];
-  }
+  VersesByPage.fromJson(Map<String, dynamic> data)
+      : _verses = [
+          for (final item in data['verses'] ?? const []) Verse.fromJson(item)
+        ],
+        font = data['font'];
 
   /// [toJson] is a method that convert all variables of [VersesByPage] class into a [Map].
-  Map<String, dynamic> toJson() {
-    Map<String, dynamic> data = {};
-
-    data['verses'] = _verses?.map((e) => e.toJson());
-    data['font'] = font;
-
-    return data;
-  }
+  Map<String, dynamic> toJson() => {
+        'verses': [for (final verse in _verses) verse.toJson()],
+        'font': font,
+      };
 }
